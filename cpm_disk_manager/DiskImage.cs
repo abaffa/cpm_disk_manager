@@ -183,6 +183,7 @@ namespace cpm_disk_manager
         {
             UpdateCurrentDiskStart();
             disk.LoadDisk(fileData, disk_start);
+            disk.cmd_ls();
         }
 
 
@@ -196,14 +197,17 @@ namespace cpm_disk_manager
             }
 
             disk.LoadDisk(fileData, disk_start);
+            disk.cmd_ls();
         }
 
-        public void cmd_mkbin(string str, byte[] data)
+        public void cmd_mkbin(string str, byte[] data, int user = 0)
         {
+            if (user < 0 || user > 15) throw new ArgumentOutOfRangeException("user");
+            disk.cmd_ls();
 
             int num_blocks = FileEntry.CalcNumOfBlocks(data.Length);
 
-            int num_entries = (int)Math.Ceiling((decimal)num_blocks / 8);
+            int num_entries = Math.Max(1, (int)Math.Ceiling((decimal)num_blocks / 8));
 
 
             List<short> reserve_entries = disk.GetFreeDirEntries().Take(num_entries).ToList();
@@ -234,7 +238,11 @@ namespace cpm_disk_manager
 
                 name = name.PadRight(8);
                 ext = ext.PadRight(3);
-
+                if (name.Trim().Length == 0) throw new ArgumentException("Invalid CP/M filename.");
+                if (disk.GetFileEntry(cpm_disk_manager.Disk.MakeFileKey(user, name + ext)) != null)
+                    throw new IOException("File already exists in USER " + user + ": " + str);
+                if (reserve_entries.Count < num_entries || reserve_blocks.Count < num_blocks)
+                    throw new IOException("Not enough free blocks or directory entries.");
                 int data_start = 0;
                 int entry_index = 0;
                 int exm = disk.exm;                                  // logical extents (16K) per entry - 1
@@ -263,7 +271,7 @@ namespace cpm_disk_manager
                     FileEntry f = new FileEntry()
                     {
                         _entry = (s * 0x20),
-                        _status = 0,
+                        _status = user,
 
                         _name = name,
                         _ext = ext,
@@ -274,7 +282,7 @@ namespace cpm_disk_manager
                         _entry_number = 0,
                         _num_records = 0,
                         _size = 0,
-                        _start = reserve_blocks[0] * 0x1000,
+                        _start = reserve_blocks.Count > 0 ? reserve_blocks[0] * 0x1000 : 0,
                         _al = current_blocks.ToArray()
                     };
 
@@ -342,14 +350,13 @@ namespace cpm_disk_manager
                 name = name.PadRight(8);
                 ext = ext.PadRight(3);
 
-                disk.RenameFile(filename, name, ext);
-
-                foreach (FileEntry f in disk.GetFileEntries(name + ext))
-                {
+                if (!disk.RenameFile(filename, name, ext))
+                    return false;
+                string newKey = cpm_disk_manager.Disk.MakeFileKey(
+                    cpm_disk_manager.Disk.GetUserFromKey(filename), name + ext);
+                foreach (FileEntry f in disk.GetFileEntries(newKey))
                     Buffer.BlockCopy(f.GetDataEntry(), 0, fileData, disk_start + f._entry, 32);
-                }
-
-                disk.LoadDisk(fileData, disk_start);
+                UpdateDiskList();
 
                 return true;
             }
@@ -361,18 +368,18 @@ namespace cpm_disk_manager
 
         public void cmd_chuser(String filename, int newuser)
         {
-            disk.SetUser(filename, newuser);
-
-            foreach (FileEntry f in disk.GetFileEntries(filename))
+            List<FileEntry> entries = disk.GetFileEntry(filename);
+            if (entries == null) return;
+            if (!disk.SetUser(filename, newuser))
             {
-                Buffer.BlockCopy(f.GetDataEntry(), 0, fileData, disk_start + f._entry, 32);
+                MessageBox.Show("File already exists in destination USER " + newuser +
+                    " (or invalid USER).", "USER conflict", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
             }
-
-            disk.LoadDisk(fileData, disk_start);
-
+            foreach (FileEntry f in entries)
+                Buffer.BlockCopy(f.GetDataEntry(), 0, fileData, disk_start + f._entry, 32);
+            UpdateDiskList();
         }
-
-
 
         public bool ReadImageFile(String fileName, ToolStripProgressBar progressBar = null)
         {

@@ -101,6 +101,7 @@
             this.openFileDialog1 = new System.Windows.Forms.OpenFileDialog();
             this.saveFileDialog1 = new System.Windows.Forms.SaveFileDialog();
             this.folderBrowserDialog1 = new System.Windows.Forms.FolderBrowserDialog();
+            this.userViewMenu = new System.Windows.Forms.ToolStripMenuItem();
             this.contextMenuStrip1.SuspendLayout();
             this.menuStrip1.SuspendLayout();
             this.statusStrip1.SuspendLayout();
@@ -339,6 +340,7 @@
             this.menuStrip1.ImageScalingSize = new System.Drawing.Size(20, 20);
             this.menuStrip1.Items.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.fileToolStripMenuItem,
+            this.userViewMenu,
             this.editorToolStripMenuItem,
             this.oSToolStripMenuItem,
             this.helpToolStripMenuItem});
@@ -346,7 +348,7 @@
             this.menuStrip1.Name = "menuStrip1";
             this.menuStrip1.Size = new System.Drawing.Size(800, 24);
             this.menuStrip1.TabIndex = 9;
-            this.menuStrip1.Text = "menuStrip1";
+            this.menuStrip1.Text = "userViewMenu";
             // 
             // fileToolStripMenuItem
             // 
@@ -683,6 +685,12 @@
             // 
             this.openFileDialog1.FileName = "openFileDialog1";
             // 
+            // userViewMenu
+            // 
+            this.userViewMenu.Name = "userViewMenu";
+            this.userViewMenu.Size = new System.Drawing.Size(44, 20);
+            this.userViewMenu.Text = "View";
+            // 
             // frmMain
             // 
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
@@ -778,6 +786,7 @@
         private System.Windows.Forms.ToolStripMenuItem pKGToolStripMenuItem1;
         private System.Windows.Forms.ToolStripSeparator toolStripMenuItem7;
         private System.Windows.Forms.ToolStripMenuItem romWBWToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem userViewMenu;
     }
 }
 

@@ -33,6 +33,9 @@ namespace cpm_disk_manager
         DiskInfo selDisk;
         int selectedVol = -1;
         int selectedUser = -1;
+        private bool viewUserEnabled = false;
+        private int viewedUser = 0;
+        //private ToolStripMenuItem userViewMenu;
         long ClustersToRead = 100;
         //
 
@@ -49,6 +52,12 @@ namespace cpm_disk_manager
             deleteToolStripMenuItem1.Enabled = false;
 
             IniFile ini = new IniFile(System.Environment.CurrentDirectory + "\\" + "config.ini");
+            viewUserEnabled = ini.IniReadValue("general", "view_user_enabled") == "1";
+            int configuredUser;
+            if (int.TryParse(ini.IniReadValue("general", "view_user"), out configuredUser) &&
+                configuredUser >= 0 && configuredUser <= 15)
+                viewedUser = configuredUser;
+            InitializeUserViewMenu();
 
             listView1.Columns.Add("Title");
             listView1.Columns.Add("User");
@@ -134,6 +143,42 @@ namespace cpm_disk_manager
 
 
 
+        private void InitializeUserViewMenu()
+        {
+            
+            ToolStripMenuItem all = new ToolStripMenuItem("All Users (import to USER 0)");
+            all.Click += (sender, args) => ChangeUserView(false, 0);
+            userViewMenu.DropDownItems.Add(all);
+            userViewMenu.DropDownItems.Add(new ToolStripSeparator());
+            for (int u = 0; u < 16; u++)
+            {
+                int chosen = u;
+                ToolStripMenuItem item = new ToolStripMenuItem("USER " + u.ToString("D2"));
+                item.Click += (sender, args) => ChangeUserView(true, chosen);
+                userViewMenu.DropDownItems.Add(item);
+            }
+            userViewMenu.DropDownOpening += (sender, args) =>
+            {
+                all.Checked = !viewUserEnabled;
+                for (int i = 0; i < 16; i++)
+                    ((ToolStripMenuItem)userViewMenu.DropDownItems[i + 2]).Checked =
+                        viewUserEnabled && viewedUser == i;
+            };
+            
+        }
+
+        private void ChangeUserView(bool enabled, int user)
+        {
+            viewUserEnabled = enabled;
+            viewedUser = user;
+            IniFile ini = new IniFile(System.Environment.CurrentDirectory + "\\" + "config.ini");
+            ini.IniWriteValue("general", "view_user_enabled", enabled ? "1" : "0");
+            ini.IniWriteValue("general", "view_user", user.ToString());
+            if (diskImage.Disk != null) cmd_ls();
+        }
+
+        private int ImportUser { get { return viewUserEnabled ? viewedUser : 0; } }
+
         void cmd_ls()
         {
             listView1.SelectedItems.Clear();
@@ -143,6 +188,7 @@ namespace cpm_disk_manager
 
             foreach (FileEntry f in diskImage.Disk.cmd_ls())
             {
+                if (viewUserEnabled && f._status != viewedUser) continue;
                 int num = f._size;
                 String size = "";
 
@@ -155,7 +201,7 @@ namespace cpm_disk_manager
                 ListViewItem lvi = new ListViewItem();
                 lvi.ImageIndex = 2;
                 lvi.Text = f._name.Trim() + "." + f._ext.Trim();
-                lvi.Tag = f._name + f._ext;
+                lvi.Tag = Disk.MakeFileKey(f._status, f._name + f._ext);
                 lvi.SubItems.Add(new ListViewItem.ListViewSubItem() { Name = "User", Text = f._status.ToString("X2") });
                 /*
                 lvi.SubItems.Add(new ListViewItem.ListViewSubItem() { Name = "s1", Text = f._s1.ToString("X2") });
@@ -177,11 +223,9 @@ namespace cpm_disk_manager
                 itemCount++;
             }
 
-            if (itemCount == 1)
-                statusCount.Text = CurrentDriveLabel() + " " + itemCount.ToString() + " item";
-
-            else
-                statusCount.Text = CurrentDriveLabel() + " " + itemCount.ToString() + " items";
+            string scope = viewUserEnabled ? " USER " + viewedUser.ToString("D2") : " All Users";
+            statusCount.Text = CurrentDriveLabel() + scope + " - " + itemCount.ToString() +
+                (itemCount == 1 ? " item" : " items");
         }
 
 
@@ -207,8 +251,11 @@ namespace cpm_disk_manager
                 byte[] newdata = frmedit.getBinary();
                 if (frmedit.getSaveKeyHit() || (!Utils.CompareByteArrays(data, newdata) && MessageBox.Show("Save file " + listView1.SelectedItems[0].Text + "?", "Confirm save", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes))
                 {
-                    diskImage.Disk.DeleteFile((string)listView1.SelectedItems[0].Tag);
-                    cmd_mkbin((string)listView1.SelectedItems[0].Text, frmedit.getBinary());
+                    string key = (string)listView1.SelectedItems[0].Tag;
+                    int originalUser = Disk.GetUserFromKey(key);
+                    string originalName = listView1.SelectedItems[0].Text;
+                    diskImage.cmd_rmdir(key);
+                    cmd_mkbin(originalName, frmedit.getBinary(), originalUser);
                 }
             }
         }
@@ -272,13 +319,32 @@ namespace cpm_disk_manager
         }
 
 
-        void cmd_mkbin(string str, byte[] data)
+        void cmd_mkbin(string str, byte[] data, int? specificUser = null)
         {
-            diskImage.cmd_mkbin(str, data);
-
-            update_disk_list();
+            int user = specificUser.HasValue ? specificUser.Value : ImportUser;
+            string namePart = str.IndexOf('.') >= 0 ? str.Substring(0, str.IndexOf('.')) : str;
+            string extPart = str.IndexOf('.') >= 0 ? str.Substring(str.IndexOf('.') + 1) : "";
+            string padded = namePart.Substring(0, Math.Min(8, namePart.Length)).PadRight(8) +
+                            extPart.Substring(0, Math.Min(3, extPart.Length)).PadRight(3);
+            string key = Disk.MakeFileKey(user, padded);
+            diskImage.Disk.cmd_ls();
+            if (diskImage.Disk.GetFileEntry(key) != null)
+            {
+                if (MessageBox.Show("Overwrite file " + str + " in USER " + user + "?",
+                    "Overwrite", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                    return;
+                diskImage.cmd_rmdir(key);
+            }
+            try
+            {
+                diskImage.cmd_mkbin(str, data, user);
+                update_disk_list();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Import error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
-
 
         private void listView1_KeyDown(object sender, KeyEventArgs e)
         {
@@ -354,7 +420,7 @@ namespace cpm_disk_manager
                 ext = ext.PadRight(3);
 
                 listView1.Items[e.Item].Text = name.Trim() + "." + ext.Trim();
-                listView1.Items[e.Item].Tag = name + ext;
+                listView1.Items[e.Item].Tag = Disk.MakeFileKey(Disk.GetUserFromKey(filename), name + ext);
                 return true;
             }
 
@@ -1261,52 +1327,17 @@ namespace cpm_disk_manager
         private void copyToolStripMenuItem_Click(object sender, EventArgs e)
         {
             clipboard.Clear();
-
-
             foreach (ListViewItem item in listView1.SelectedItems)
-            {
-                String filename = (string)item.Tag;
-                filename = filename.PadRight(11);
-                filename = filename.Substring(0, 8).Trim() + "." + filename.Substring(8, 3).Trim();
-
-                clipboard.Add(filename, diskImage.Disk.GetFile((string)item.Tag));
-            }
-
+                clipboard[(string)item.Tag] = diskImage.Disk.GetFile((string)item.Tag);
         }
 
         private void pasteToolStripMenuItem_Click(object sender, EventArgs e)
         {
-
-            HashSet<String> files = new HashSet<string>();
-            foreach (FileEntry f in diskImage.Disk.cmd_ls())
+            foreach (KeyValuePair<string, byte[]> item in clipboard.ToList())
             {
-                String filename = f._name.Trim() + "." + f._ext.Trim();
-                if (!files.Contains(filename))
-                    files.Add(filename);
-            }
-
-            foreach (String filename in clipboard.Keys)
-            {
-
-                if (files.Contains(filename))
-                {
-                    DialogResult dialogResult = MessageBox.Show("Overwrite File \"" + filename + "\"?", "Overwrite", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-                    if (dialogResult == DialogResult.Yes)
-                    {
-                        diskImage.Disk.DeleteFile(filename);
-                        Byte[] data = clipboard[filename];
-                        cmd_mkbin(filename, data);
-                    }
-                    else if (dialogResult == DialogResult.Cancel)
-                    {
-                        break;
-                    }
-                }
-                else
-                {
-                    Byte[] data = clipboard[filename];
-                    cmd_mkbin(filename, data);
-                }
+                string padded = Disk.GetPaddedNameFromKey(item.Key);
+                string filename = padded.Substring(0, 8).Trim() + "." + padded.Substring(8, 3).Trim();
+                cmd_mkbin(filename, item.Value);
             }
             cmd_ls();
         }
@@ -1320,11 +1351,9 @@ namespace cpm_disk_manager
         {
             foreach (ListViewItem item in listView1.SelectedItems)
             {
-                String filename = (string)item.Tag.ToString().ToUpper();
-                filename = filename.PadRight(11);
-                filename = filename.Substring(0, 8).Trim() + "." + filename.Substring(8, 3).Trim();
-
-                diskImage.cmd_rename(item.Tag.ToString(), filename);
+                string padded = Disk.GetPaddedNameFromKey((string)item.Tag).ToUpperInvariant();
+                string filename = padded.Substring(0, 8).Trim() + "." + padded.Substring(8, 3).Trim();
+                diskImage.cmd_rename((string)item.Tag, filename);
             }
             cmd_ls();
         }
@@ -1376,7 +1405,15 @@ namespace cpm_disk_manager
 
                         String filename = lvi.Text;
 
-                        File.WriteAllBytes(folderBrowserDialog1.SelectedPath + "\\" + filename, data);
+                        // Avoid overwriting identical names from different USERs during bulk export.
+                        bool collides = col.Count(other => string.Equals(other.Text, filename, StringComparison.OrdinalIgnoreCase)) > 1;
+                        string exportDir = folderBrowserDialog1.SelectedPath;
+                        if (collides)
+                        {
+                            exportDir = Path.Combine(exportDir, "USER" + Disk.GetUserFromKey((string)lvi.Tag).ToString("D2"));
+                            Directory.CreateDirectory(exportDir);
+                        }
+                        File.WriteAllBytes(Path.Combine(exportDir, filename), data);
                         //MessageBox.Show("FileS, "Save Media", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     }
                 }
@@ -1461,7 +1498,7 @@ namespace cpm_disk_manager
 
                         string pkgdata = "";
                         pkgdata += "A:DOWNLOAD " + filename + "\r\n";
-                        pkgdata += "U0\r\n";
+                        pkgdata += "U" + Disk.GetUserFromKey((string)lvi.Tag) + "\r\n";
                         pkgdata += ":" + hexdata + ">" + checksum + "\r\n";
                         text_writer.Write(pkgdata);
                     }

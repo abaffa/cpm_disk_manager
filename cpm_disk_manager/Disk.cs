@@ -8,6 +8,14 @@ namespace cpm_disk_manager
 {
     public class Disk
     {
+        // A CP/M file is identified by BOTH its USER and padded 8.3 name.
+        public static string MakeFileKey(int user, string paddedName)
+        {
+            return user.ToString("D2") + ":" + paddedName.ToUpperInvariant();
+        }
+        public static int GetUserFromKey(string key) { return int.Parse(key.Substring(0, 2)); }
+        public static string GetPaddedNameFromKey(string key) { return key.Substring(3); }
+
         int default_firstdiskstart = 0x4000;
 
         public int spt { get; set; }    //DEFW  spt; Number of 128-byte records per track
@@ -184,7 +192,7 @@ namespace cpm_disk_manager
                     f._size = get_file_bytes(f);
                     f._start = (f._al[0] * 0x1000);
 
-                    string filename = Utils.getStringFromByteArray(fileData, d + 1, 8) + Utils.getStringFromByteArray(fileData, d + 9, 3);
+                    string filename = MakeFileKey(f._status, f._name + f._ext);
                     if (!file_entries.ContainsKey(filename))
                     {
                         FAT.Add(f);
@@ -219,27 +227,19 @@ namespace cpm_disk_manager
 
         public bool RenameFile(string filename, String name, String ext)
         {
-            if (file_entries.ContainsKey(filename))
-            {
-                String _name = name.Length > 0 ? name.Substring(0, Math.Min(name.Length, 8)) : "";
-                String _ext = ext.Length > 0 ? ext.Substring(0, Math.Min(ext.Length, 3)) : "";
-
-                _name = _name.PadRight(8);
-                _ext = _ext.PadRight(3);
-
-                foreach (FileEntry fe in file_entries[filename])
-                {
-                    fe._name = _name;
-                    fe._ext = _ext;
-                }
-
-
-                List<FileEntry> value = file_entries[filename];
-                file_entries.Remove(filename);
-                file_entries.Add(_name + _ext, value);
-                return true;
+            if (!file_entries.ContainsKey(filename)) return false;
+            string padded = name.Substring(0, Math.Min(name.Length, 8)).PadRight(8) +
+                            ext.Substring(0, Math.Min(ext.Length, 3)).PadRight(3);
+            string newKey = MakeFileKey(GetUserFromKey(filename), padded);
+            if (newKey != filename && file_entries.ContainsKey(newKey)) return false;
+            List<FileEntry> entries = file_entries[filename];
+            foreach (FileEntry fe in entries) {
+                fe._name = padded.Substring(0, 8);
+                fe._ext = padded.Substring(8, 3);
             }
-            return false;
+            file_entries.Remove(filename);
+            file_entries[newKey] = entries;
+            return true;
         }
 
         public List<FileEntry> GetFileEntries(String filename)
@@ -255,13 +255,16 @@ namespace cpm_disk_manager
         }
 
 
-        public void SetUser(string filename, int new_user)
+        public bool SetUser(string filename, int new_user)
         {
-
-            for(int i = 0; i < file_entries[filename].Count; i++)
-            {
-                file_entries[filename][i]._status = new_user;
-            }
+            if (new_user < 0 || new_user > 15 || !file_entries.ContainsKey(filename)) return false;
+            string newKey = MakeFileKey(new_user, GetPaddedNameFromKey(filename));
+            if (newKey != filename && file_entries.ContainsKey(newKey)) return false;
+            List<FileEntry> entries = file_entries[filename];
+            foreach (FileEntry fe in entries) fe._status = new_user;
+            file_entries.Remove(filename);
+            file_entries[newKey] = entries;
+            return true;
         }
 
         public byte[] GetFile(string filename)
