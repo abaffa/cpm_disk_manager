@@ -235,22 +235,30 @@ namespace cpm_disk_manager
                 name = name.PadRight(8);
                 ext = ext.PadRight(3);
 
-                short ex = 0;
                 int data_start = 0;
+                int entry_index = 0;
+                int exm = disk.exm;                                  // logical extents (16K) per entry - 1
+                int blocks_per_entry = 8;                            // 8 block pointers of 16 bits
+                int bytes_per_entry = blocks_per_entry * 0x1000;     // 32K with 4K blocks
 
                 foreach (short s in reserve_entries)
                 {
-                    List<short> current_blocks = reserve_blocks.Take(8).ToList();
-                    bool isfull = reserve_blocks.Count > 8 && current_blocks.Count == 8;
-                    int current_block_count = current_blocks.Count();
+                    List<short> current_blocks = reserve_blocks.Take(blocks_per_entry).ToList();
 
-                    while (current_blocks.Count < 8)
+                    while (current_blocks.Count < blocks_per_entry)
                         current_blocks.Add(0);
 
-                    int pos = 4 - ((current_block_count - 1) % 4);
+                    // records (128 bytes) held by this entry
+                    int entry_bytes = Math.Min(bytes_per_entry, data.Length - entry_index * bytes_per_entry);
+                    int entry_records = (entry_bytes + 0x7F) / 0x80;
 
-                    if (num_entries > 1 || current_block_count > 4)
-                        ex++;
+                    // EX/S2 = number of the LAST logical extent used by this entry:
+                    // entry k holds logical extents k*(exm+1) .. k*(exm+1)+exm
+                    int last_logical = entry_records > 0 ? (entry_records - 1) / 0x80 : 0;
+                    int ex = entry_index * (exm + 1) + last_logical;
+
+                    // RC = records of that last logical extent (1..128)
+                    int rc = entry_records - last_logical * 0x80;
 
                     FileEntry f = new FileEntry()
                     {
@@ -259,11 +267,10 @@ namespace cpm_disk_manager
 
                         _name = name,
                         _ext = ext,
-                        _ex = ex & 0b11111111,
+                        _ex = ex & 0b00011111,                    // EX: bits 0-4
                         _s1 = 0x0,
-                        _s2 = (ex >> 8) & 0b11111111,
-                        //_rc = isfull? 0x80 : (int)Math.Ceiling(((decimal)data.Length % 0x1000) / 0x80),
-                        _rc = isfull ? 0x80 : (int)Math.Ceiling(((((double)data.Length / 0x8000) - (current_block_count <= 4 ? 0 : 0.5)) * 0x100)),
+                        _s2 = (ex >> 5) & 0b00111111,             // S2: bits 5-10 of the extent number
+                        _rc = rc,
                         _entry_number = 0,
                         _num_records = 0,
                         _size = 0,
@@ -293,6 +300,7 @@ namespace cpm_disk_manager
                         }
                     }
 
+                    entry_index++;
                     reserve_blocks.RemoveRange(0, Math.Min(8, reserve_blocks.Count));
                 }
 

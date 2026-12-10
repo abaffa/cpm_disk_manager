@@ -142,17 +142,9 @@ namespace cpm_disk_manager
 
         public int get_file_bytes(FileEntry f)
         {
-            int c = 0;
-            List<byte> b = new List<byte>();
-
-            foreach (int ad in f._al)
-            {
-                if (c > 0 && ad == 0)
-                    break;
-                c++;
-            }
-
-            return (c - 1) * 0x1000 + 0x80 * f._rc;
+            // bytes held by this entry: all its full logical extents (16K each)
+            // before the last one, plus RC records of the last one
+            return f._num_records * 0x80;
         }
 
 
@@ -274,36 +266,59 @@ namespace cpm_disk_manager
 
         public byte[] GetFile(string filename)
         {
-            int c = 0;
+            // the entries in extent order, the blocks of each in their order
+            // (not sorted by number: a file need not use ascending blocks)
+            List<FileEntry> entries = file_entries[filename]
+                .Where(p => p._status != 0xE5)
+                .OrderBy(p => p._entry_number).ToList();
+
             List<byte> f = new List<byte>();
-            List<short> blocks = new List<short>();
             int size = 0;
-            foreach (FileEntry fe in file_entries[filename])
+
+            foreach (FileEntry fe in entries)
             {
-                blocks.AddRange(fe._al.Where(p => p > 0));
-                size += fe._size;
+                int entry_bytes = fe._size;
+                int copied = 0;
+                foreach (short b in fe._al)
+                {
+                    if (copied >= entry_bytes)
+                        break;
+                    int n = Math.Min(0x1000, entry_bytes - copied);
+                    if (b > 0)
+                    {
+                        int _start = (b * 0x1000);
+                        for (int j = 0; j < n; j++)
+                            f.Add(fileData[_start + j]);
+                    }
+                    else
+                    {
+                        for (int j = 0; j < n; j++)             // a hole: zeros
+                            f.Add(0);
+                    }
+                    copied += n;
+                }
+                size += entry_bytes;
             }
 
-            blocks.Sort();
-
-
-            foreach (short b in blocks)
+            // CP/M keeps whole records: a text file ends with ^Z (1Ah) in its last
+            // record. Only the ^Z padding of the last record is cut; binary files
+            // (zeros at the end are part of them) are kept as they are.
+            int len = f.Count;
+            int lastRecord = Math.Max(0, len - 0x80);
+            int firstZ = -1;
+            for (int i = lastRecord; i < len; i++)
+                if (f[i] == 0x1A) { firstZ = i; break; }
+            if (firstZ >= 0)
             {
-                int _start = (b * 0x1000);
-                for (int j = 0; j < 0x1000; j++)
-                    f.Add(fileData[_start + j]);
-
-                c++;
+                bool padding = true;
+                for (int i = firstZ; i < len; i++)
+                    if (f[i] != 0x1A && f[i] != 0x00) { padding = false; break; }
+                if (padding)
+                    len = firstZ;
             }
 
-
-            int i = Math.Min(f.Count - 1, size - 1);
-            while (i > 0 && (f[i] == 0x0 || f[i] == 0x1A))
-                --i;
-            // now foo[i] is the last non-zero byte
-            byte[] bar = new byte[i + 1];
-            Array.Copy(f.ToArray(), bar, i + 1);
-
+            byte[] bar = new byte[len];
+            f.CopyTo(0, bar, 0, len);
             return bar;
         }
 
